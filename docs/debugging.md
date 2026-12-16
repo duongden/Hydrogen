@@ -104,32 +104,10 @@ HydrogenCore.api.log('...')     // Lua 侧 print，会弹模态对话框，只�
 
 ## 调试 luajvm 引擎
 
-### 本地回环
+### 引擎依赖
 
-引擎源码在并排 clone 的 `../luajvm`，以 `io.github.zhihulite:luajvm-android:<版本>` 引入，
-制品经 `../maven-repository` 分发（`settings.gradle` 的 `zhihulite-releases` 指向该仓库的
-raw.githubusercontent 地址）。调引擎时不必每轮 push，把地址临时切到本地副本：
-
-```groovy
-// settings.gradle
-maven {
-    name = 'zhihulite-releases'
-    url = '../maven-repository/repository/releases'   // 临时：本地副本
-    ...
-}
-```
-
-发制品、回来构建：
-
-```powershell
-cd ..\luajvm
-.\gradlew.bat publish -PluajvmVersion=1.0.0
-cd ..\Hydrogen
-.\gradlew.bat :app:assembleDebug
-```
-
-**验证完把地址改回原来的远端地址**（`git checkout -- settings.gradle`）：本地相对路径提交
-进去，换一台机器或 CI 上就解析不到制品。
+引擎源码位于同级的 `../luajvm`。宿主使用 JitPack 多模块坐标，预编译器与 Android
+运行时共用版本目录中的 `luajvm`。核对解析结果与版本的命令见 [发布流程](release.md)。
 
 ### 不重打包就改引擎开关
 

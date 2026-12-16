@@ -38,7 +38,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 android {
-    namespace 'com.zhihu.hydrogen.x'
+    namespace = 'com.zhihu.hydrogen.x'
     compileSdk 37
 
     defaultConfig {
@@ -56,7 +56,8 @@ android {
             storePassword "zhihu"
             keyAlias "hydrogen"
             keyPassword "android"
-            enableV1Signing true
+            // minSdk 24 支持 v2，避免复现构建时重写含中文资源名的 ZIP 目录。
+            enableV1Signing false
             enableV2Signing true
             enableV3Signing true
             enableV4Signing true
@@ -108,7 +109,7 @@ android {
 }
 
 dependencies {
-    // luajvm 引擎：AAR 已 api 依赖 luajvm-core 与全部 androidx 基础库
+    // luajvm 引擎：AAR 经 api 依赖 luajvm-core-android 与全部 androidx 基础库
     // （appcompat/core/fragment/transition/viewpager/viewpager2/recyclerview/
     //  swiperefresh/splashscreen/activity/webkit/material），宿主侧不再重复声明，
     // 版本统一由 luajvm 的 gradle/libs.versions.toml 管理
@@ -124,30 +125,7 @@ dependencies {
     implementation fileTree("libs")
 }
 
-// APK 命名：Hydrogen_<versionName>_<version>.apk（源自 assets/core/app_info.lua）
-androidComponents {
-    onVariants(selector().all()) { variant ->
-        variant.outputs.each { output ->
-            def newName = "Hydrogen_${appVersionInfo.versionName}_${appVersionInfo.version}.apk"
-            output.outputFileName.set(newName)
-        }
-    }
-}
-// ── Lua 打包模式：-PluaMode=lua | luac ───────────────────────────────────
-//   lua   ：只打 .lua 源码。debug 构建的默认。
-//   luac  ：先把 assets 下的 .lua 预编译成同名 .luac，再把 .lua 排除出包 —— 只打字节码。
-//           release 构建的默认（正式版用字节码：冷启动免编译，包体减半）。
-//           运行期 BaseLib.loadFile 优先读同名 .luac，`require` 走 package.path 的
-//           ?.luac 模板；字节码里带原始 source 名，故 traceback 与走源码一致。
-//           显式 -PluaMode=... 可对任一构建类型覆盖默认。
-//
-// 【不要加 --strip】实测会让运行期错误从 `foo.lua:8: ... (local 't')` 退化成
-//   `foo.lua:0: ...`（行号与变量名双失）。
-//
-// 【切回 lua 模式前先 cleanLuaAssets】.luac 是构建产物却就地生成在 src/main/assets
-//   下（运行期靠"同名兄弟文件"定位），残留会被下一次构建打进包里。
-// luac 编译器随 luajvm-core 制品分发；单独取一份 configuration 是因为它只在
-// 构建期跑，不该进 APK 的任何 classpath。
+// JVM 预编译器仅用于构建，设备运行时通过 AAR 引入 Android 兼容核心。
 configurations {
     luacTool
 }
@@ -156,38 +134,50 @@ dependencies {
     luacTool libs.luajvm.core
 }
 
-tasks.register('precompileLuaAssets', JavaExec) {
+def compiledLua = fileTree('src/main/assets') { include '**/*.luac' }
+def cleanLuaAssets = tasks.register('cleanLuaAssets', Delete) {
     group = 'build'
-    description = '把 app/src/main/assets 下的 .lua 预编译为同名 .luac（加速冷启动）。'
+    description = '清理就地生成的 Lua 字节码。'
+    delete compiledLua
+}
+
+def precompileLuaAssets = tasks.register('precompileLuaAssets', JavaExec) {
+    group = 'build'
+    description = '预编译 assets 下全部 Lua，保留行号和局部变量名。'
     classpath = configurations.luacTool
     mainClass.set('org.luajvm.tools.LuacCompiler')
-    // --keep-going：个别文件可能依赖特殊环境而编译失败，不应阻断整个构建
-    args file('src/main/assets').absolutePath, '--keep-going'
+    args file('src/main/assets').absolutePath
+    // 重试时清除已删除模块留下的字节码。
+    doFirst { compiledLua.files.each { file -> java.nio.file.Files.deleteIfExists(file.toPath()) } }
 }
 
-tasks.register('cleanLuaAssets', Delete) {
-    group = 'build'
-    description = '删除 assets 下所有 .luac（回到纯源码状态）。'
-    delete fileTree('src/main/assets') { include '**/*.luac' }
+// 编译失败时合并资源任务会跳过，单独清理已写出的模块。
+def cleanFailedLuaAssets = tasks.register('cleanFailedLuaAssets', Delete) {
+    onlyIf { precompileLuaAssets.get().state.failure != null }
+    delete compiledLua
+}
+precompileLuaAssets.configure {
+    finalizedBy cleanFailedLuaAssets
 }
 
-// 默认按构建类型分流：debug 源码（可调试、可热改），release 字节码；
-// -PluaMode=lua|luac 显式指定时对两者统一覆盖。
-def explicitMode = project.findProperty('luaMode')?.toString()
-def luaMode = explicitMode ?: (gradle.startParameter.taskNames.any {
-    it.toLowerCase().contains('release')
-} ? 'luac' : 'lua')
-if (!(luaMode in ['lua', 'luac'])) {
-    throw new GradleException("-PluaMode 只接受 lua 或 luac，收到：'${luaMode}'")
+def explicitMode = providers.gradleProperty('luaMode').orNull
+if (explicitMode != null && !(explicitMode in ['lua', 'luac'])) {
+    throw new GradleException("-PluaMode 只接受 lua 或 luac，收到：'${explicitMode}'")
 }
 
-if (luaMode == 'luac') {
-    tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
-        dependsOn 'precompileLuaAssets'
-        // 打包任务一结束就清掉就地生成的 .luac：它们已进 APK，留在 assets 里只会
-        //   被下一次构建误打包（ignoreAssetsPatterns 只排除 .lua，不排 .luac）
-        finalizedBy 'cleanLuaAssets'
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            output.outputFileName.set("Hydrogen_${appVersionInfo.versionName}_${appVersionInfo.version}.apk")
+        }
+        def mode = explicitMode ?: (variant.buildType == 'release' ? 'luac' : 'lua')
+        variant.androidResources.ignoreAssetsPatterns.add(mode == 'luac' ? '*.lua' : '*.luac')
+        if (mode == 'luac') {
+            def mergeTask = "merge${variant.name.capitalize()}Assets"
+            tasks.matching { it.name == mergeTask }.configureEach {
+                dependsOn precompileLuaAssets
+                finalizedBy cleanLuaAssets
+            }
+        }
     }
-    // .luac 就位后 .lua 在包里纯属重复，排除以减半 assets 体积与首装解包字节数
-    android.androidResources.ignoreAssetsPatterns.add('*.lua')
 }

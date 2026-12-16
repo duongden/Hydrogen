@@ -4,7 +4,8 @@ webviewup = "0.1.0"
 agp = "9.5.3"
 zxing-embedded = "4.3.0"
 zxing-core = "3.5.4"
-luajvm = "v1.0.1"
+# LuaJVM v1.0.2，JitPack 按完整提交号构建三个同版本模块。
+luajvm = "a39675989d8ded31ef14402ba818c5a901591d98"
 material = "1.14.0"
 hiddenapibypass = "6.2"
 

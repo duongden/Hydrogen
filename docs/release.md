@@ -1,32 +1,34 @@
 # 发布流程
 
-Hydrogen 依赖的自建 Maven 仓库 [zhihulite/maven-repository](https://github.com/zhihulite/maven-repository)
-托管 luajvm 引擎（`io.github.zhihulite`）与定制 material。仓库工作副本在本机
-`D:\77\Documents\GitHub\maven-repository`。
+## 引擎版本
 
-## 调试期：本地 Maven
+Hydrogen 通过 JitPack 从源码构建 LuaJVM 和定制 Material。`gradle/libs.versions.toml` 中的
+`luajvm` 同时指定预编译器和 Android 运行时版本。使用完整提交号时，确认它对应上游发布标签。
 
-调试 luajvm 引擎改动时，把 `settings.gradle` 的 `zhihulite-releases` 仓库 URL
-临时切到本地工作副本，免推送即可解析新制品：
+- `luacTool` 解析 `com.github.zhihulite.luajvm:luajvm-core`，用于 JVM 预编译。
+- `releaseRuntimeClasspath` 解析 `luajvm-android` 和同版本的 `luajvm-core-android`，后者提供 Android 兼容核心。
 
-```gradle
-url = 'file:///D:/77/Documents/GitHub/maven-repository/repository/releases'
+## 构建和验证
+
+使用 JDK 21。在仓库根目录运行以下命令。
+
+```powershell
+.\gradlew.bat :app:dependencyInsight --configuration luacTool --dependency luajvm-core
+.\gradlew.bat :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency luajvm
+.\gradlew.bat :app:precompileLuaAssets
+.\gradlew.bat :app:cleanLuaAssets
+.\gradlew.bat :app:assembleRelease
 ```
 
-制品经发布任务落入本地仓库（版本号建议带 `-SNAPSHOT` 或递增，覆盖旧版本后
-需清理 Gradle 缓存才会重新下载）。构建、模拟器验证都在本地闭环完成。
+Debug 默认打包 Lua 源码，Release 默认打包保留调试行号的字节码。`-PluaMode=lua` 或
+`-PluaMode=luac` 可覆盖所有选中的变体。预编译失败会中止构建并清理中间文件。
 
-## 发布：远程仓库
+## F-Droid 复现
 
-对外发布（推送 Hydrogen 仓库、出正式包）时必须：
+以发布标签对应的完整提交检出源码，保留 Git 信息和仓库中的文件字节。Windows 可在独立检出时
+设置 `core.autocrlf=false` 和 `core.eol=lf`，避免 HTML、JS 等资源发生换行转换。
+发布包与重建包使用相同的 LuaJVM 版本、打包模式和 R8 配置。Release 使用 APK v2 及以上签名，
+覆盖最低版本 Android 7.0。F-Droid 验证器将原包签名复制到未签名重建包后校验整包。
 
-1. 把 `settings.gradle` 的 URL 切回远程：
-   ```gradle
-   url = 'https://raw.githubusercontent.com/zhihulite/maven-repository/main/repository/releases'
-   ```
-2. 把本地 `maven-repository` 工作副本的提交推送到 `origin/main`，确认
-   `git status` 干净、远程分支已包含新制品提交。
-3. 用远程 URL 完整构建一次（必要时先清缓存 `./gradlew --stop` 后删
-   `~/.gradle/caches/modules-2` 中对应目录），确认制品可从远程解析。
-
-本地 URL 不得随代码提交；提交前检查 `settings.gradle` 的 diff。
+对外发布前核对 `app/src/main/assets/core/app_info.lua` 的版本号、生成的版本码和 APK 文件名。
+F-Droid 构建配方的 `commit` 对应发布 APK 的实际源码。

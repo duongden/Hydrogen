@@ -7,7 +7,7 @@ local M = {}
 
 M.name = "Hydrogen"
 M.versionName = "new"
-M.version = 0.615
+M.version = 0.616
 M.packageName = activity.packageName
 
 function M.getName()
